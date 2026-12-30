@@ -158,6 +158,7 @@ curl -s -X POST 'http://127.0.0.1:4318/api/board.get?project=default' \
 - An error is `{"error": "..."}` with a status that fits: 400, 403, 404, 410, or 409 for a claim that someone else holds or a revision that has changed. A 409 has details such as `holder`.
 - A file or folder that the server cannot read or write is a 500 that names it: `{"error": "...", "path": "..."}`. When the system refused access, for example because macOS took a permission away, the answer also has `"code": "permission_denied"` and a `hint` on how to give it back.
 - `card.delete` with a `kind` and no `id` or `ids` would delete every card of that kind. It does so only with `"all": true`.
+- `artboard.reveal` with a `path` has the window go to the card of that file. It is for programs that the person drives, such as the [sidebar for macOS](../extras/macos-sidebar), so it is not a tool for agents. A file that is not on the board is a 404.
 - `GET /api/events?project=NAME` is a stream of what happens on the board (Server-Sent Events).
 - `GET /health` says whether the server is alive.
 - `GET /media/{project}/{file}` returns pictures of the board, and `GET /export/{project}/{file}.pdf` a [PDF](CLI.md#pdf-export).

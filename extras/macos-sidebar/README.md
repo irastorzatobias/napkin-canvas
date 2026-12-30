@@ -4,6 +4,8 @@ A small Swift app that docks a sidebar to the Napkin Canvas window and groups bo
 It is separate from the main program: nothing in `pkg/` depends on it, and it does not change how boards are stored.
 Its labels are in Spanish.
 
+<img src="sidebar.png" width="300" alt="The sidebar with two sections, and two boards showing their designs">
+
 ```
 ~/Napkin/
   Website/        a section
@@ -16,11 +18,14 @@ are its assets and are not listed. Any other folder there is a section.
 
 - `Cmd+B` shows and hides the sidebar while Napkin is in front. With an element of a design selected, it stays bold.
 - Click a board to open it in a tab. Sections collapse, and remember it.
+- The arrow of a board lists its designs. Click one to open its board and go to it (`artboard.reveal`; with an older
+  Napkin only the board opens). Its menu exports it, opens it in the browser or shows it in Finder.
 - Create, rename and delete sections and boards. Deleting asks first and moves the folder to the Trash.
 - Two boards in the same place never show the same name: the second one gets a number.
 - Each board shows a thumbnail of its first design (`napkin shot`, kept in `~/Library/Caches/local.napkin.disenos`) and
-  how many designs it has. Its menu, on hover or with a right click, exports the board or one design as a PDF
-  (`napkin pdf`) and opens a design in the default browser.
+  how many designs it has.
+- Export the board in front, or one design of it, as a PDF (`napkin pdf`), or open a design in the default browser.
+  The menu of each board does the same for any board, without opening it.
 
 ## Build
 

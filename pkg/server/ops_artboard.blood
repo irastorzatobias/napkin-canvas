@@ -126,6 +126,14 @@ priv fn artboard_open(ctx: Ctx, input: OpenInput) -> Obj needs { OpServices } fa
     out
 }
 
+/// Has the window go to the card of a file. Unlike `artboard.open` it adds nothing and changes no card.
+priv fn artboard_reveal(ctx: Ctx, input: Input) -> str needs { std.sys.Fs } fails { ServerError } {
+    let file = html_file(ctx, input.text("path") ?? "")?
+    let .Some(card) = card_showing(board_of(ctx)?, file) else { fail ServerError.not_found("$file is not on this board. artboard.open puts it there") }
+    let _ = ctx.hub.publish(.Reveal { project: ctx.project.clone(), card_id: card.id.clone() })
+    about(card).finish()
+}
+
 priv fn escape_html(raw: str) -> str { raw.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
 
 /// A page with its head filled in, around `body`.

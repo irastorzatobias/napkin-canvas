@@ -344,6 +344,7 @@ fn BoardView.sync_save_health(mut v: BoardView) needs { mac.Sys, mac.Waker } {
 fn BoardView.drain_events(mut v: BoardView, mut ui: render.Ui) needs { AppServices } {
     let reload: Vec<str> = []
     let changed = false
+    let reveal: Option<str> = .None
     while std.sync.Shared.with(v.links.heard, { c => c.try_recv().ok() }) is .Some(heard) {
         changed = true
         match heard.event {
@@ -358,14 +359,30 @@ fn BoardView.drain_events(mut v: BoardView, mut ui: render.Ui) needs { AppServic
                 v.broadcasts.push(message.clone())
                 if v.broadcasts.len() > MAX_BROADCASTS { let _ = v.broadcasts.try_remove(0) }
             }
+            .Reveal { card_id, .. } => reveal = .Some(card_id.clone())
             // Our own selection coming back; a ping carries nothing to draw.
             .Selection { .. } | .Ping { .. } => {}
         }
     }
     v.apply_remote_board(mut ui)
+    if reveal is .Some(id) { v.reveal_card(mut ui, id) }
     // Read in a back tab, they would cost time that the front tab needs.
     if v.away { for raw in reload { if !v.stale.contains(raw) { v.stale.push(raw.clone()) } } } else { v.reload(reload) }
     if changed && !v.away { mac.request_redraw() }
+}
+
+/// Selects the card and shows it as large as the window allows, as another program asked.
+fn BoardView.reveal_card(mut v: BoardView, mut ui: render.Ui, id: str) needs { AppServices } {
+    if v.board.card_index(id).is_none() { return }
+    v.commit_text(mut ui)
+    if v.it.drag.is_some() { v.pointer_up(mut ui, v.cursor) }
+    let _ = v.close_menus()
+    let left = v.it.exit_artboard_edit()
+    v.execute(mut ui, left, Before {})
+    v.it.selected_cards = [id.clone()]
+    v.it.fit_selection(v.board, viewport())
+    v.camera_moved_ns = .Some(mac.now_ns())
+    v.publish_selection()
 }
 
 fn BoardView.reload(mut v: BoardView, html_paths: [str]) needs { AppServices } {

@@ -164,6 +164,16 @@ priv fn open_outside(h: Harness) needs { PlayServices } fails { Trouble } {
     assert again.at("id") == opened.at("id")
     assert h.status("artboard.open", "{'path':'tokens.css'}")? == 400 // not html
 
+    // Going to a card says which one it is; a file that is not on the board is refused and not added.
+    let (shown, _) = h.asking("events.wait", "", "{'types':['reveal'],'seconds':10}", .Call { op: "artboard.reveal", agent: "", body: "{'path':'$promo'}" })?
+    assert shown.at("events.0.card_id") == opened.at("id")
+    let before = h.ok("board.get", "", "{}")?.at("cards")
+    let stray = "${h.root}/outside/stray.html"
+    write_file(stray, "<h1>Stray</h1>")?
+    assert h.status("artboard.reveal", "{'path':'$stray'}")? == 404
+    assert h.status("artboard.reveal", "{'path':'tokens.css'}")? == 400
+    assert h.ok("board.get", "", "{}")?.at("cards") == before
+
     let poster = "${h.root}/outside/poster.html"
     write_file(poster, "<style>html { width: 600px; height: 400px }</style><h1>Poster</h1>")?
     assert h.ok("artboard.open", "Codex", "{'path':'$poster'}")?.at("viewport") == "[600,400]"

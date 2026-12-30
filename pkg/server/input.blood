@@ -36,6 +36,7 @@ priv fn record_fields(name: str) -> Option<str> {
         "FontsListInput" => .Some("query ?str, source ?str, limit ?usize")
         "FontInstallInput" => .Some("family str, weights ?[]u16, italic ?bool")
         "SelectionGetInput" => .Some("shot =bool, scale ?f32")
+        "RevealInput" => .Some("path str")
         "SelectionSetInput" => .Some("cardIds =[]str, activeArtboardId ?str, element ?ElementPin")
         "JoinInput" => .Some("status ?AgentStatus, note ?str")
         "CursorInput" => .Some("cardId ?str, selector ?str, x ?f64, y ?f64, status ?AgentStatus, note ?str")

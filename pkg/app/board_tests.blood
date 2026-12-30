@@ -40,11 +40,47 @@ priv fn quiet_view(running: server.CanvasServer) -> BoardView
     BoardView.new(running.state, running.url(), .Dark, Links.new(pool), 1)?
 }
 
+/// Has the window hear that it should show this card.
+priv fn reveal(mut v: BoardView, mut ui: render.Ui, seq: u64, card_id: str) needs { AppServices } {
+    let news: model.BoardEvent = .Reveal { project: "typing", card_id: card_id.clone() }
+    let _ = std.sync.Shared.with(v.links.heard, { c => c.send(server.SequencedEvent { seq, event: news.clone() }) })
+    v.drain_events(mut ui)
+}
+
 /// Has the window hear that the board is now `board`, as after an agent's change.
 priv fn hear(mut v: BoardView, mut ui: render.Ui, seq: u64, board: model.Board) needs { AppServices } {
     let news: model.BoardEvent = .Board { project: "typing", board: board.clone(), areas: [] }
     let _ = std.sync.Shared.with(v.links.heard, { c => c.send(server.SequencedEvent { seq, event: news.clone() }) })
     v.drain_events(mut ui)
+}
+
+test "a card another program asks for is selected and fills the window" {
+    provide { std.sys.Host, gpu.Metal, mac.ImageIo, mac.Sys, mac.Waker, sk.Lib } {
+        let temp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move temp)
+        let dir = canonical(temp.path())
+        let running = server_in(dir, "typing", false)?
+        defer running.close()
+        let start = noted(noted(model.Board {}, "first")?, "second")?
+        start.cards[1].x = 9000.0
+        provide { model.StoreListener = model.StoreListener.Silent } { running.state.store.save("typing", start)? }
+        let v = quiet_view(running)?
+        defer BoardView.free(move v)
+        let ui = render.Ui.new()
+        defer render.Ui.free(move ui)
+
+        reveal(mut v, mut ui, 1, start.cards[1].id)
+        assert v.it.selected_cards == [start.cards[1].id.clone()]
+        let shown = v.it.camera
+        let (w, _) = viewport()
+        let middle = (start.cards[1].x + start.cards[1].w / 2.0) * shown.z + shown.x
+        assert (middle - w / 2.0).abs() < 1.0
+
+        // A card that is gone moves nothing.
+        reveal(mut v, mut ui, 2, "gone")
+        assert v.it.camera == shown && v.it.selected_cards == [start.cards[1].id.clone()]
+        assert v.board == start && v.sync.saves == 0
+    }
 }
 
 test "what agents do to a note while it is open for typing is kept" {
