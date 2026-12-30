@@ -14,6 +14,7 @@ node_modules/
 !/deploy/
 !/docs/
 !/examples/
+!/extras/
 !/packaging/
 !/pkg/
 !/recipes/
