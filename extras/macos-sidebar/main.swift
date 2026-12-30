@@ -15,7 +15,7 @@ let raiz: URL = {
 }()
 let napkinApp = URL(fileURLWithPath: "/Applications/Napkin Canvas.app")
 let napkinBin = napkinApp.appendingPathComponent("Contents/MacOS/napkin")
-let ancho: CGFloat = 268
+let ancho: CGFloat = 276
 let margen: CGFloat = 16          // el de los controles de Napkin; adentro entra la sombra
 let altoPestanas: CGFloat = 40   // las pestañas de Napkin
 let altoControles: CGFloat = 56  // sus controles de arriba a la izquierda (Find, edición), con margen
@@ -23,7 +23,7 @@ let altoControles: CGFloat = 56  // sus controles de arriba a la izquierda (Find
 /// Los colores del tema oscuro de Napkin (pkg/render/theme.blood), para que la barra se lea como parte de la app.
 enum Tono {
     static func hex(_ h: UInt32) -> Color { Color(.sRGB, red: Double(h >> 16 & 255) / 255, green: Double(h >> 8 & 255) / 255, blue: Double(h & 255) / 255) }
-    static let hundido = hex(0x151618), panel = hex(0x2b2d31), borde = hex(0x3f4148)
+    static let hundido = hex(0x151618), elevado = hex(0x36383e), panel = hex(0x2b2d31), borde = hex(0x3f4148)
     static let texto = Color.white, apagado = hex(0xa1a6b0), elegido = hex(0x45474f), claro = hex(0xd3d6dc), foco = hex(0x60a5fa)
     static let sobre = Color.white.opacity(0.07), apretado = Color.white.opacity(0.12)
 }
@@ -56,11 +56,16 @@ final class Modelo: ObservableObject {
     @Published var cerradas = Set(UserDefaults.standard.stringArray(forKey: "cerradas") ?? []) {
         didSet { UserDefaults.standard.set(Array(cerradas), forKey: "cerradas") }
     }
+    /// Los canvas que muestran la lista de sus diseños.
+    @Published var desplegados = Set(UserDefaults.standard.stringArray(forKey: "desplegados") ?? []) {
+        didSet { UserDefaults.standard.set(Array(desplegados), forKey: "desplegados") }
+    }
     @Published var minis: [String: NSImage] = [:]
     private var hechas: [String: Date] = [:]          // de qué versión del diseño es cada miniatura
     private var titulos: [URL: (Date, String)] = [:]
     private let taller = DispatchQueue(label: "miniaturas", qos: .utility)
     private var reciente: String?
+    private var pedidoIr = 0
     private var abriendo: (ruta: String, hasta: Date)?
     private var nombresRotos = false
     private(set) var pendiente: String?   // borrado que espera a que se cierre su pestaña
@@ -160,6 +165,7 @@ final class Modelo: ObservableObject {
     }
     func entrar() { if cierre == nil { withAnimation(Ritmo.entrada) { corrida = false } } }
     func alternar(_ id: String) { if cerradas.remove(id) == nil { cerradas.insert(id) } }
+    func desglosar(_ id: String) { if desplegados.remove(id) == nil { desplegados.insert(id) } }
     func escribirNombres() {
         if nombresRotos { return }
         let e = JSONEncoder(); e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -225,6 +231,8 @@ final class Modelo: ObservableObject {
         }
     }
 
+    var canvasActivo: Canvas? { secciones.flatMap(\.canvases).first { $0.url.path == activo } }
+
     // Borrar: siempre a la Papelera, nunca definitivo.
     /// Se mira el disco al preguntar, y solo se dice que algo está vacío si no tiene ningún archivo a la vista.
     func textoBorrado(id: String, nombre: String) -> (titulo: String, detalle: String) {
@@ -270,7 +278,7 @@ final class Modelo: ObservableObject {
         do { try FileManager.default.trashItem(at: u, resultingItemURL: nil) }
         catch { aviso = "No se pudo borrar"; return }
         nombres = nombres.filter { $0.key != id && !$0.key.hasPrefix(id + "/") }
-        escribirNombres(); cerradas.remove(id); withAnimation(Ritmo.lista) { recargar() }
+        escribirNombres(); cerradas.remove(id); desplegados = desplegados.filter { $0 != id && !$0.hasPrefix(id + "/") }; withAnimation(Ritmo.lista) { recargar() }
     }
 
     // Compartir
@@ -311,9 +319,36 @@ final class Modelo: ObservableObject {
             }
         }
     }
-    private func pedir(_ op: String, _ fin: @escaping ([String: Any]?, Error?) -> Void) {
+    /// Abre el canvas y lleva la vista de Napkin al diseño. Recién abierto, el tablero tarda un momento en tener
+    /// sus tarjetas, así que se insiste hasta que conteste. Otro clic lo reemplaza.
+    func ir(a d: Diseno, en c: Canvas) {
+        if activo != c.url.path { abrir(c) }
+        pedidoIr += 1
+        insistir(d, c, pedidoIr, hasta: Date().addingTimeInterval(4))
+    }
+    private func insistir(_ d: Diseno, _ c: Canvas, _ n: Int, hasta: Date) {
+        guard n == pedidoIr else { return }
+        let otra = {
+            if Date() < hasta { DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.insistir(d, c, n, hasta: hasta) } }
+            else if n == self.pedidoIr { self.aviso = "Napkin no pudo ir a «\(d.titulo)»." }
+        }
+        tableros { b in
+            guard let t = b?.first(where: { $0["inFront"] as? Bool == true && $0["folder"] as? String == c.url.path }),
+                  let id = t["id"] as? String else { return otra() }
+            self.pedir("artboard.reveal", ["path": d.id.path], tablero: id) { j, _ in
+                guard n == self.pedidoIr else { return }
+                let error = j?["error"] as? String
+                if j != nil && error == nil { return }
+                // Un Napkin anterior no conoce esta operación: queda abierto el tablero, como antes.
+                if error?.hasPrefix("Unknown operation") == true { return }
+                otra()
+            }
+        }
+    }
+    private func pedir(_ op: String, _ cuerpo: [String: Any] = [:], tablero: String? = nil, _ fin: @escaping ([String: Any]?, Error?) -> Void) {
         var r = URLRequest(url: URL(string: "http://127.0.0.1:4318/api/" + op)!)
-        r.httpMethod = "POST"; r.timeoutInterval = 1; r.httpBody = Data("{}".utf8)
+        r.httpMethod = "POST"; r.timeoutInterval = 1; r.httpBody = try? JSONSerialization.data(withJSONObject: cuerpo)
+        if let tablero { r.setValue(tablero, forHTTPHeaderField: "X-Canvas-Board") }
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         URLSession.shared.dataTask(with: r) { d, _, e in
             let j = d.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
@@ -389,18 +424,17 @@ struct Boton: View {
 }
 
 struct Opciones<C: View>: View {
-    let ayuda: String; var icono = "ellipsis", lado: CGFloat = 24; @ViewBuilder let items: () -> C
+    let ayuda: String; @ViewBuilder let items: () -> C
     var body: some View {
-        Menu { items() } label: { Image(systemName: icono).font(.system(size: 12, weight: .medium)).frame(width: lado, height: lado).contentShape(Rectangle()) }
+        Menu { items() } label: { Image(systemName: "ellipsis").font(.system(size: 12, weight: .medium)).frame(width: 24, height: 24).contentShape(Rectangle()) }
             .menuStyle(.button).buttonStyle(Pulsable()).menuIndicator(.hidden).fixedSize()
             .help(ayuda).accessibilityLabel(ayuda)
     }
 }
 
-/// El título de una sección. Un clic la contrae; la flecha aparece al pasar por encima o si está contraída.
+/// Las acciones de una fila están siempre a la vista: escondidas hasta pasar el mouse, nadie las encuentra.
 struct FilaSeccion: View {
     @ObservedObject var m: Modelo; let s: Seccion
-    @State private var encima = false
     var cerrada: Bool { m.cerradas.contains(s.id) }
     @ViewBuilder var acciones: some View {
         Button("Nuevo canvas") { m.nueva(en: s.id) }
@@ -410,33 +444,25 @@ struct FilaSeccion: View {
     }
     var titulo: some View {
         HStack(spacing: 4) {
+            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).rotationEffect(.degrees(cerrada ? 0 : 90)).frame(width: 16)
             Nombre(m: m, id: s.id, nombre: s.nombre)
-            Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).rotationEffect(.degrees(cerrada ? 0 : 90))
-                .opacity(cerrada || encima ? 1 : 0)
+            if !s.canvases.isEmpty && m.editando != s.id { Text("\(s.canvases.count)").fontWeight(.medium).monospacedDigit().padding(.leading, 2) }
             Spacer(minLength: 0)
-        }.font(.system(size: 12, weight: .semibold)).padding(.leading, 8).frame(height: 28).contentShape(Rectangle())
+        }.font(.system(size: 12, weight: .semibold)).padding(.leading, 4).frame(height: 28).contentShape(Rectangle())
     }
     var body: some View {
         HStack(spacing: 0) {
             if m.editando == s.id { titulo } else {
                 Button { m.guardar(); withAnimation(Ritmo.lista) { m.alternar(s.id) } } label: { titulo }
-                    .buttonStyle(.plain).accessibilityLabel("\(cerrada ? "Expandir" : "Contraer") \(s.nombre)")
+                    .buttonStyle(Pulsable(escala: false)).accessibilityLabel("\(cerrada ? "Expandir" : "Contraer") \(s.nombre)")
             }
-            Cantidad(n: s.canvases.count, encima: encima && !s.esSueltos, ayuda: "Opciones de \(s.nombre)") { acciones }
+            if !s.esSueltos {
+                Boton(icono: "plus", ayuda: "Nuevo canvas en \(s.nombre)") { m.nueva(en: s.id) }
+                Opciones(ayuda: "Opciones de \(s.nombre)") { acciones }.padding(.trailing, 4)
+            }
         }
-        .foregroundStyle(Tono.apagado).onHover { encima = $0 }.padding(.top, 6)
+        .foregroundStyle(Tono.apagado).padding(.top, 4)
         .contextMenu { if !s.esSueltos { acciones } }
-    }
-}
-
-/// La cantidad al final de una fila, que deja su lugar al menú al pasar por encima.
-struct Cantidad<C: View>: View {
-    let n: Int, encima: Bool, ayuda: String; @ViewBuilder let items: () -> C
-    var body: some View {
-        ZStack(alignment: .trailing) {
-            Text(n == 0 ? "" : "\(n)").font(.system(size: 12, weight: .medium)).monospacedDigit().padding(.trailing, 8).opacity(encima ? 0 : 1)
-            Opciones(ayuda: ayuda, items: items).padding(.trailing, 4).opacity(encima ? 1 : 0)
-        }.fixedSize()
     }
 }
 
@@ -444,6 +470,7 @@ struct FilaCanvas: View {
     @ObservedObject var m: Modelo; let c: Canvas
     @State private var encima = false
     var activo: Bool { m.activo == c.url.path }
+    var abierto: Bool { m.desplegados.contains(c.id) }
     @ViewBuilder var acciones: some View {
         let l = m.disenos(c.url)
         Button("Abrir") { if m.editando == c.id { m.cancelar() } else { m.guardar() }; m.abrir(c) }
@@ -466,26 +493,35 @@ struct FilaCanvas: View {
         Button("Borrar canvas…", role: .destructive) { m.confirmarBorrado(id: c.id, nombre: c.nombre) }
     }
     var titulo: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             ZStack {
                 Tono.hundido
                 if let i = m.minis[c.id] {
                     Image(nsImage: i).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
-                        .frame(width: 44, height: 28, alignment: .topLeading).transition(.opacity)
+                        .frame(width: 40, height: 26, alignment: .topLeading).transition(.opacity)
                 }
             }
-            .frame(width: 44, height: 28).clipShape(RoundedRectangle(cornerRadius: 4))
+            .frame(width: 40, height: 26).clipShape(RoundedRectangle(cornerRadius: 4))
             .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.white.opacity(0.12))).accessibilityHidden(true)
             Nombre(m: m, id: c.id, nombre: c.nombre).frame(maxWidth: .infinity, alignment: .leading)
-        }.font(.system(size: 13, weight: .medium)).padding(.leading, 6).frame(height: 40).contentShape(Rectangle())
+        }.font(.system(size: 13, weight: .medium)).frame(height: 40).contentShape(Rectangle())
     }
     var body: some View {
         HStack(spacing: 0) {
+            Button { withAnimation(Ritmo.lista) { m.desglosar(c.id) } } label: {
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).rotationEffect(.degrees(abierto ? 90 : 0))
+                    .frame(width: 24, height: 40).contentShape(Rectangle())
+            }
+            .buttonStyle(Pulsable(escala: false)).foregroundStyle(activo ? Tono.claro : Tono.apagado)
+            .opacity(c.disenos > 0 ? 1 : 0).disabled(c.disenos == 0).accessibilityHidden(c.disenos == 0)
+            .help(abierto ? "Ocultar los diseños" : "Ver los diseños").accessibilityLabel("\(abierto ? "Contraer" : "Expandir") \(c.nombre)")
             if m.editando == c.id { titulo.padding(.trailing, 8) } else {
                 Button { m.guardar(); m.abrir(c) } label: { titulo }.buttonStyle(.plain)
                     .help(c.nombre).accessibilityAddTraits(activo ? .isSelected : [])
-                Cantidad(n: c.disenos, encima: encima, ayuda: "Opciones de \(c.nombre)") { acciones }
-                    .foregroundStyle(activo ? Tono.claro : Tono.apagado)
+                HStack(spacing: 2) {
+                    if c.disenos > 0 { Text("\(c.disenos)").font(.system(size: 12, weight: .medium)).monospacedDigit().help(c.disenos == 1 ? "1 diseño" : "\(c.disenos) diseños") }
+                    Opciones(ayuda: "Opciones de \(c.nombre)") { acciones }
+                }.padding(.leading, 6).padding(.trailing, 4).foregroundStyle(activo ? Tono.claro : Tono.apagado)
             }
         }
         .foregroundStyle(Tono.texto)
@@ -496,11 +532,69 @@ struct FilaCanvas: View {
     }
 }
 
+/// Un diseño de un canvas desplegado. El clic abre su canvas y va hasta él.
+struct FilaDiseno: View {
+    @ObservedObject var m: Modelo; let c: Canvas; let d: Diseno
+    @State private var encima = false
+    @ViewBuilder var acciones: some View {
+        Button("Exportar PDF…") { m.elegirPDF([d.id], nombre: d.titulo) }.disabled(m.exportando)
+        Button("Ver en el navegador") { m.verEnNavegador(d.id) }
+        Button("Mostrar en Finder") { NSWorkspace.shared.activateFileViewerSelecting([d.id]) }
+    }
+    var body: some View {
+        HStack(spacing: 0) {
+            Button { m.guardar(); m.ir(a: d, en: c) } label: {
+                Text(d.titulo).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 10).frame(height: 28).contentShape(Rectangle())
+            }.buttonStyle(.plain).foregroundStyle(encima ? Tono.texto : Tono.claro).help(d.titulo)
+            Opciones(ayuda: "Opciones de \(d.titulo)") { acciones }.padding(.leading, 6).padding(.trailing, 4).foregroundStyle(Tono.apagado)
+        }
+        .background(RoundedRectangle(cornerRadius: 6).fill(encima ? Tono.sobre : .clear))
+        .onHover { encima = $0 }
+        .contextMenu { acciones }
+    }
+}
+
+struct Compartir: View {
+    @ObservedObject var m: Modelo
+    func etiqueta(_ t: String, _ i: String, ocupado: Bool = false) -> some View {
+        HStack(spacing: 8) {
+            ZStack {
+                if ocupado { ProgressView().controlSize(.small).scaleEffect(0.8).transition(.opacity) }
+                else { Image(systemName: i).foregroundStyle(Tono.apagado).transition(.opacity) }
+            }.frame(width: 16, height: 16)
+            Text(t).lineLimit(1); Spacer(minLength: 0)
+        }
+        .font(.system(size: 13, weight: .medium)).padding(.horizontal, 10).frame(height: 32).contentShape(Rectangle())
+        .animation(Ritmo.toque, value: ocupado)
+    }
+    var body: some View {
+        let c = m.canvasActivo, l = c.map { m.disenos($0.url) } ?? []
+        VStack(alignment: .leading, spacing: 6) {
+            Text(c == nil ? "Abre un canvas para compartirlo" : l.isEmpty ? "«\(c!.nombre)» está vacío" : c!.nombre)
+                .font(.system(size: 12, weight: .medium)).foregroundStyle(Tono.apagado).lineLimit(1).truncationMode(.middle).padding(.horizontal, 4)
+            Group {
+                if let c, l.count > 1 {
+                    Menu {
+                        Button("Todo el canvas (\(l.count) páginas)") { m.elegirPDF(l.map(\.id), nombre: c.nombre) }
+                        Divider()
+                        ForEach(l) { d in Button(d.titulo) { m.elegirPDF([d.id], nombre: d.titulo) } }
+                    } label: { pdf }.disabled(m.exportando)
+                    Menu { ForEach(l) { d in Button(d.titulo) { m.verEnNavegador(d.id) } } } label: { etiqueta("Ver en el navegador", "safari") }
+                } else {
+                    Button { if let d = l.first { m.elegirPDF([d.id], nombre: d.titulo) } } label: { pdf }.disabled(m.exportando)
+                    Button { if let d = l.first { m.verEnNavegador(d.id) } } label: { etiqueta("Ver en el navegador", "safari") }
+                }
+            }
+            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(Pulsable(radio: 7, base: Tono.elevado, borde: Tono.borde))
+            .disabled(l.isEmpty).opacity(l.isEmpty ? 0.45 : 1)
+        }.padding(.top, 10)
+    }
+    var pdf: some View { etiqueta(m.exportando ? "Exportando…" : "Exportar PDF", "square.and.arrow.up", ocupado: m.exportando) }
+}
+
 struct Barra: View {
     @ObservedObject var m: Modelo
-    @State private var altoLista: CGFloat = 0
-    /// Con los canvas sueltos como único grupo, el título sobra.
-    var unGrupo: Bool { m.secciones.count == 1 && m.secciones[0].esSueltos }
     var body: some View {
         Group {
             if m.plegada {
@@ -510,7 +604,7 @@ struct Barra: View {
                     .foregroundStyle(Tono.texto)
             } else {
                 // Sale del borde que toca: el de la pantalla si tapa el tablero, el de la ventana si está al lado.
-                VStack(spacing: 0) { abierta; Spacer(minLength: 0) }
+                abierta
                     .padding(.horizontal, margen).padding(.bottom, margen)
                     .offset(x: m.corrida && !Ritmo.reducido ? (m.encima ? -1 : 1) * (ancho + margen * 2) : 0)
                     .opacity(m.corrida && Ritmo.reducido ? 0 : 1)
@@ -520,18 +614,22 @@ struct Barra: View {
     var lista: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(m.secciones) { s in
-                if !unGrupo { FilaSeccion(m: m, s: s) }
-                if unGrupo || !m.cerradas.contains(s.id) {
-                    ForEach(s.canvases) { FilaCanvas(m: m, c: $0).transition(.opacity) }
+                FilaSeccion(m: m, s: s)
+                if !m.cerradas.contains(s.id) {
+                    ForEach(s.canvases) { c in
+                        FilaCanvas(m: m, c: c).transition(.opacity)
+                        if m.desplegados.contains(c.id) && c.disenos > 0 {
+                            VStack(spacing: 0) { ForEach(m.disenos(c.url)) { FilaDiseno(m: m, c: c, d: $0) } }
+                                .padding(.leading, 13)
+                                .overlay(alignment: .leading) { Tono.borde.frame(width: 1).padding(.vertical, 4) }
+                                .padding(.leading, 12).padding(.bottom, 4).transition(.opacity)
+                        }
+                    }
                     if s.canvases.isEmpty {
                         Text("Sin canvas todavía").font(.system(size: 12, weight: .medium)).foregroundStyle(Tono.apagado)
-                            .padding(.leading, 8).frame(height: 32).transition(.opacity)
+                            .padding(.leading, 24).frame(height: 32).transition(.opacity)
                     }
                 }
-            }
-            if m.secciones.isEmpty {
-                Text("Todavía no hay diseños. Crea una sección para empezar.").font(.system(size: 12, weight: .medium)).foregroundStyle(Tono.apagado)
-                    .fixedSize(horizontal: false, vertical: true).padding(8)
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -539,21 +637,15 @@ struct Barra: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 Text("Diseños").font(.system(size: 13, weight: .semibold)).foregroundStyle(Tono.texto); Spacer()
-                Opciones(ayuda: "Crear", icono: "plus", lado: 28) {
-                    Button("Nueva sección") { m.nueva(en: nil) }
-                    let l = m.secciones.filter { !$0.esSueltos }
-                    if !l.isEmpty { Divider(); ForEach(l) { s in Button("Nuevo canvas en «\(s.nombre)»") { m.nueva(en: s.id) } } }
-                }
                 Boton(icono: "sidebar.left", ayuda: "Ocultar la barra (⌘B)", lado: 28) { m.plegar() }
             }.foregroundStyle(Tono.apagado).padding(.leading, 8).frame(height: 32).padding(.bottom, 4)
-            // El panel mide lo que mide la lista, hasta donde da la ventana; de ahí en más, se desplaza.
-            ScrollView { lista.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { altoLista = $0 } }
-                .frame(maxHeight: altoLista)
-            if m.exportando {
-                HStack(spacing: 8) { ProgressView().controlSize(.small).scaleEffect(0.8); Text("Exportando PDF…"); Spacer(minLength: 0) }
-                    .font(.system(size: 12, weight: .medium)).padding(.horizontal, 10).frame(height: 36)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(Tono.hundido)).padding(.top, 8).transition(.opacity)
-            }
+            // La lista ocupa todo el alto que sobra; los botones quedan fijos abajo.
+            // Sin barra de desplazamiento: con un mouse conectado ocupa ancho, y las filas se angostaban al desplegar.
+            ScrollView { lista }.scrollIndicators(.never).frame(maxHeight: .infinity)
+            Button { m.nueva(en: nil) } label: {
+                Label("Nueva sección", systemImage: "plus").font(.system(size: 13, weight: .medium)).lineLimit(1)
+                    .frame(maxWidth: .infinity).frame(height: 32).contentShape(Rectangle())
+            }.buttonStyle(Pulsable(radio: 7, borde: Tono.borde)).padding(.top, 8)
             if let a = m.aviso {
                 HStack(alignment: .top, spacing: 4) {
                     Text(a).font(.system(size: 12, weight: .medium)).fixedSize(horizontal: false, vertical: true)
@@ -563,9 +655,10 @@ struct Barra: View {
                 .padding(.leading, 10).padding(.trailing, 4).padding(.vertical, 4)
                 .background(RoundedRectangle(cornerRadius: 7).fill(Tono.hundido)).padding(.top, 8).transition(.opacity)
             }
+            Compartir(m: m)
         }
         .foregroundStyle(Tono.texto).padding(6)
-        .animation(Ritmo.entrada, value: m.aviso).animation(Ritmo.entrada, value: m.exportando)
+        .animation(Ritmo.entrada, value: m.aviso)
         // Al abrir, lo de adentro termina de acomodarse apenas después que la barra.
         .offset(x: m.corrida && !Ritmo.reducido ? (m.encima ? -28 : 28) : 0).opacity(m.corrida ? 0 : 1)
         .animation(m.corrida ? Ritmo.curva(Ritmo.salida) : Ritmo.asiento, value: m.corrida)
