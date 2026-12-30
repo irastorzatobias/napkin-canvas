@@ -13,7 +13,7 @@ pub const BROADCAST_CAPACITY: u64 = 1024
 /// Agents not seen for this long are dropped (with their claims).
 pub const IDLE_AGENT_MS: u64 = 600_000
 /// Event types a waiter can filter on.
-pub const EVENT_TYPES: [str; 5] = ["board", "artboard_reloaded", "presence", "selection", "broadcast"]
+pub const EVENT_TYPES: [str; 6] = ["board", "artboard_reloaded", "presence", "selection", "broadcast", "reveal"]
 
 /// An event and its position in the project's sequence.
 pub struct SequencedEvent {
@@ -29,6 +29,7 @@ pub fn event_type(event: model.BoardEvent) -> str {
         .Presence { .. } => "presence"
         .Selection { .. } => "selection"
         .Broadcast { .. } => "broadcast"
+        .Reveal { .. } => "reveal"
         .Ping { .. } => "ping"
     }
 }
@@ -131,6 +132,7 @@ priv fn supersedes(new: model.BoardEvent, old: model.BoardEvent) -> bool {
     (new is .Board { .. } && old is .Board { .. })
         || (new is .Presence { .. } && old is .Presence { .. })
         || (new is .Selection { .. } && old is .Selection { .. })
+        || (new is .Reveal { .. } && old is .Reveal { .. })
 }
 
 /// Sends `event` to every listener and rings every bell. The hub's lock is held, so listeners

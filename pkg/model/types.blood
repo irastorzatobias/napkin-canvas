@@ -607,6 +607,11 @@ pub enum BoardEvent {
         project: str,
         message: AgentMessage,
     },
+    /// The window should show this card.
+    Reveal {
+        project: str,
+        card_id: str,
+    },
     Ping {
         timestamp_ms: u64,
     },

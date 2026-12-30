@@ -5,9 +5,9 @@
 namespace server
 
 /// Every `POST /api/{op}` operation.
-pub const OPERATIONS: [str; 39] = [
+pub const OPERATIONS: [str; 40] = [
     "boards.list", "board.use", "board.get", "card.add", "card.update", "card.delete", "connect", "disconnect", "board.restore", "show", "draw",
-    "artboard.list", "artboard.open", "artboard.create", "artboard.duplicate", "artboard.inspect", "artboard.tree",
+    "artboard.list", "artboard.open", "artboard.reveal", "artboard.create", "artboard.duplicate", "artboard.inspect", "artboard.tree",
     "artboard.patch", "artboard.shot", "export.pdf", "fonts.list", "font.install", "selection.get", "selection.set",
     "agents.list", "agent.join", "agent.cursor", "agent.claim", "agent.release", "agent.broadcast", "mentions",
     "mention.reply", "mention.done", "mention.wait", "events.wait", "projects.list", "projects.create", "file.read",
@@ -120,6 +120,7 @@ priv fn dispatch(ctx: Ctx, op: str, move body: std.json.Value, live: () -> bool)
         "draw" => draw(ctx, read_input("DrawInput", move body)?)?
         "artboard.list" => artboard_list(ctx)?
         "artboard.open" => artboard_open(ctx, open_input(read_input("OpenInput", move body)?))?.finish()
+        "artboard.reveal" => artboard_reveal(ctx, read_input("RevealInput", move body)?)?
         "artboard.create" => artboard_create(ctx, read_input("CreateInput", move body)?)?
         "artboard.duplicate" => artboard_duplicate(ctx, read_input("DuplicateInput", move body)?)?
         "artboard.inspect" => artboard_inspect(ctx, read_input("InspectInput", move body)?, live)?
